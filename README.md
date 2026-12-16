@@ -23,6 +23,7 @@ python cryptic_tool.py anagram stone --length 5
 python cryptic_tool.py anagram mostlapses --pattern "(5,5)"  # includes epsom salts
 python cryptic_tool.py subset-anagram stones --length 5  # word using a subset of these letters
 python cryptic_tool.py hidden brainstorm --length 4       # hidden-word device
+python cryptic_tool.py hidden "tac" --length 3 --reverse  # backwards hidden word: cat
 ```
 
 ## As a library
@@ -37,7 +38,11 @@ t.anagram("stone")
 t.anagram("mostlapses", pattern=(5, 5))  # includes "epsom salts"
 t.anagram_of_subset("stones", length=5)
 t.hidden_word("brainstorm", length=4)
+t.hidden_word("tac", length=3, reverse=True)  # search backwards only
 ```
+
+Hidden-word searches ignore spaces and case. They search forwards by default;
+use `--reverse` or `reverse=True` to search backwards instead.
 
 ## Multi-word anagrams
 
@@ -59,7 +64,7 @@ produce many results.
 
 - Synonym results merge WordNet + Moby; pass `sources=("moby",)` or
   `sources=("wordnet",)` to `synonyms()` if you want just one.
-- Not yet covered: homophones, reversals, charades (combining word chunks),
+- Not yet covered: homophones, standalone reversals, charades (combining word chunks),
   and container/insertion wordplay — these are natural next additions on
   top of the same word list and synonym data.
 - If you ever want to move off Moby/WordNet's occasional dated slang, you

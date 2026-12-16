@@ -51,7 +51,7 @@ import re
 import sys
 from collections import Counter, defaultdict
 from functools import lru_cache
-from itertools import permutations
+from typing import Optional
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cryptic_data")
 MOBY_PATH = os.path.join(DATA_DIR, "moby_thesaurus.txt")
@@ -74,17 +74,20 @@ def _load_wordnet():
         wn_dest = os.path.join(corpora_dir, "wordnet")
         if not os.path.isdir(wn_dest):
             import shutil
+
             os.makedirs(corpora_dir, exist_ok=True)
             shutil.copytree(WORDNET_DIR, wn_dest)
         nltk.data.path.insert(0, shim_root)
 
     try:
         from nltk.corpus import wordnet as wn
+
         wn.synsets("test")  # force load, raises if missing
         return wn
     except LookupError:
         nltk.download("wordnet")
         from nltk.corpus import wordnet as wn
+
         return wn
 
 
@@ -97,8 +100,7 @@ class Thesaurus:
             try:
                 self._wn = _load_wordnet()
             except Exception as e:
-                print(f"[warning] WordNet unavailable ({e}); "
-                      f"continuing with Moby + word list only.", file=sys.stderr)
+                print(f"[warning] WordNet unavailable ({e}); continuing with Moby + word list only.", file=sys.stderr)
 
     # ---------- data loading (lazy) ----------
 
@@ -131,8 +133,13 @@ class Thesaurus:
 
     # ---------- synonym lookup ----------
 
-    def synonyms(self, word: str, length: int = None, pattern: str = None,
-                 sources: tuple = ("wordnet", "moby")) -> list:
+    def synonyms(
+        self,
+        word: str,
+        length: Optional[int] = None,
+        pattern: Optional[str] = None,
+        sources: tuple = ("wordnet", "moby"),
+    ) -> list:
         """
         Find synonyms of `word`, optionally filtered by:
           length  — exact letter count
@@ -162,7 +169,7 @@ class Thesaurus:
 
     # ---------- pattern matching against the raw word list ----------
 
-    def pattern_match(self, pattern: str = None, length: int = None) -> list:
+    def pattern_match(self, pattern: Optional[str] = None, length: Optional[int] = None) -> list:
         """Search the plain word list by length and/or crossword pattern
         (independent of any synonym relationship)."""
         return sorted(self._filter(self.wordlist, length=length, pattern=pattern))
@@ -179,8 +186,7 @@ class Thesaurus:
 
     # ---------- wordplay helpers ----------
 
-    def anagram(self, letters: str, length: int | None = None,
-                pattern: tuple[int, ...] | None = None) -> list[str]:
+    def anagram(self, letters: str, length: int | None = None, pattern: tuple[int, ...] | None = None) -> list[str]:
         """Find anagrams using every letter exactly once.
 
         With pattern=(5, 5), return space-separated pairs of five-letter
@@ -203,9 +209,7 @@ class Thesaurus:
                 raise ValueError("pattern lengths must add up to the number of letters")
 
             pool = Counter(letters)
-            candidates: dict[int, list[tuple[str, Counter[str]]]] = {
-                size: [] for size in pattern
-            }
+            candidates: dict[int, list[tuple[str, Counter[str]]]] = {size: [] for size in pattern}
             for word in self.wordlist:
                 if len(word) not in candidates:
                     continue
@@ -213,13 +217,15 @@ class Thesaurus:
                 if all(pool[ch] >= count for ch, count in counts.items()):
                     candidates[len(word)].append((word, counts))
 
+            word_lengths = pattern
+
             @lru_cache(maxsize=None)
             def search(remaining: str, slot: int) -> tuple[tuple[str, ...], ...]:
-                if slot == len(pattern):
+                if slot == len(word_lengths):
                     return ((),) if not remaining else ()
                 available = Counter(remaining)
                 matches = []
-                for word, counts in candidates[pattern[slot]]:
+                for word, counts in candidates[word_lengths[slot]]:
                     if all(available[ch] >= count for ch, count in counts.items()):
                         rest = "".join(sorted((available - counts).elements()))
                         for suffix in search(rest, slot + 1):
@@ -247,6 +253,7 @@ class Thesaurus:
         appears (useful when the anagram indicator only uses PART of a
         fodder phrase — less common but does happen in cryptics)."""
         from collections import Counter
+
         letters = letters.lower().replace(" ", "")
         pool = Counter(letters)
         results = []
@@ -258,19 +265,21 @@ class Thesaurus:
                 results.append(w)
         return sorted(results)
 
-    def hidden_word(self, fodder: str, length: int) -> list:
+    def hidden_word(self, fodder: str, length: int, reverse: bool = False) -> list:
         """Find real words of a given length hidden as a contiguous
         substring inside `fodder` (spaces ignored) — classic 'hidden word'
-        cryptic device, e.g. 'brainstorm' hides 'rain', 'ins', 'stor'..."""
+        cryptic device. If `reverse` is true, search backwards only."""
         fodder = fodder.lower().replace(" ", "")
+        if reverse:
+            fodder = fodder[::-1]
         found = set()
         for i in range(len(fodder) - length + 1):
-            sub = fodder[i:i + length]
+            sub = fodder[i : i + length]
             if sub in self.wordlist:
                 found.add(sub)
         return sorted(found)
 
-    def solve(self, clue_word: str, length: int = None, pattern: str = None) -> list:
+    def solve(self, clue_word: str, length: Optional[int] = None, pattern: Optional[str] = None) -> list:
         """Convenience: synonyms of clue_word, filtered by length/pattern,
         falling back to nothing gracefully if none match. This is the
         one-stop 'give me candidate answers' function."""
@@ -278,6 +287,7 @@ class Thesaurus:
 
 
 # ---------------- CLI ----------------
+
 
 def _parse_anagram_pattern(value: str) -> tuple[int, ...]:
     """Parse a comma-separated crossword enumeration, optionally parenthesized."""
@@ -308,8 +318,7 @@ def main():
     p_ana.add_argument("letters")
     ana_shape = p_ana.add_mutually_exclusive_group()
     ana_shape.add_argument("--length", type=int)
-    ana_shape.add_argument("--pattern", type=_parse_anagram_pattern,
-                           help="word lengths, e.g. '(5,5)' or '5,5'")
+    ana_shape.add_argument("--pattern", type=_parse_anagram_pattern, help="word lengths, e.g. '(5,5)' or '5,5'")
 
     p_sub = sub.add_parser("subset-anagram", help="find words of given length using a subset of the letters")
     p_sub.add_argument("letters")
@@ -318,6 +327,7 @@ def main():
     p_hid = sub.add_parser("hidden", help="find hidden words inside a fodder string")
     p_hid.add_argument("fodder")
     p_hid.add_argument("--length", type=int, required=True)
+    p_hid.add_argument("--reverse", action="store_true", help="search backwards instead")
 
     args = parser.parse_args()
     t = Thesaurus()
@@ -334,7 +344,7 @@ def main():
     elif args.command == "subset-anagram":
         results = t.anagram_of_subset(args.letters, args.length)
     elif args.command == "hidden":
-        results = t.hidden_word(args.fodder, args.length)
+        results = t.hidden_word(args.fodder, args.length, reverse=args.reverse)
     else:
         results = []
 

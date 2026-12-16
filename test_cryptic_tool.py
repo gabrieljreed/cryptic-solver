@@ -6,6 +6,34 @@ from unittest.mock import patch
 from cryptic_tool import Thesaurus, main
 
 
+class HiddenWordTests(unittest.TestCase):
+    def setUp(self):
+        self.tool = Thesaurus(load_wordnet=False)
+        self.tool._wordlist = {"cat", "tac"}
+
+    def test_searches_forward_by_default(self):
+        self.assertEqual(self.tool.hidden_word("TA C", length=3), ["tac"])
+
+    def test_searches_backwards_across_spaces_when_requested(self):
+        self.assertEqual(self.tool.hidden_word("TA C", length=3, reverse=True), ["cat"])
+
+    def test_reverse_results_are_sorted_and_deduplicated(self):
+        self.assertEqual(self.tool.hidden_word("TAC CAT TAC", length=3, reverse=True), ["cat", "tac"])
+
+    def test_cli_searches_backwards_when_requested(self):
+        output = io.StringIO()
+        with (
+            patch(
+                "sys.argv",
+                ["cryptic_tool.py", "hidden", "TA C", "--length", "3", "--reverse"],
+            ),
+            patch("cryptic_tool.Thesaurus", return_value=self.tool),
+            contextlib.redirect_stdout(output),
+        ):
+            main()
+        self.assertEqual(output.getvalue(), "1 result(s):\n  cat\n")
+
+
 class AnagramTests(unittest.TestCase):
     def setUp(self):
         self.tool = Thesaurus(load_wordnet=False)
@@ -35,9 +63,7 @@ class AnagramTests(unittest.TestCase):
     def test_preserves_single_word_searches(self):
         self.assertEqual(self.tool.anagram("stone"), ["stone", "tones"])
         self.assertEqual(self.tool.anagram("stone", length=4), [])
-        self.assertEqual(
-            self.tool.anagram("stone", pattern=(5,)), ["stone", "tones"]
-        )
+        self.assertEqual(self.tool.anagram("stone", pattern=(5,)), ["stone", "tones"])
 
     def test_rejects_invalid_patterns(self):
         for pattern in ((), (0, 10), (-1, 11), (5.0, 5), (True, 9), (5, 4)):
@@ -51,11 +77,15 @@ class AnagramTests(unittest.TestCase):
     def test_cli_accepts_enumeration_with_optional_parentheses(self):
         for pattern in ("(5, 5)", "5,5"):
             output = io.StringIO()
-            with self.subTest(pattern=pattern), patch(
-                "sys.argv",
-                ["cryptic_tool.py", "anagram", "mostlapses", "--pattern", pattern],
-            ), patch("cryptic_tool.Thesaurus", return_value=self.tool), \
-                    contextlib.redirect_stdout(output):
+            with (
+                self.subTest(pattern=pattern),
+                patch(
+                    "sys.argv",
+                    ["cryptic_tool.py", "anagram", "mostlapses", "--pattern", pattern],
+                ),
+                patch("cryptic_tool.Thesaurus", return_value=self.tool),
+                contextlib.redirect_stdout(output),
+            ):
                 main()
                 self.assertEqual(
                     output.getvalue(),
@@ -72,10 +102,12 @@ class AnagramTests(unittest.TestCase):
             (["--pattern", "(5,5)", "--length", "10"], "not allowed with"),
         ):
             error = io.StringIO()
-            with self.subTest(flags=flags), patch(
-                "sys.argv", ["cryptic_tool.py", "anagram", "mostlapses", *flags]
-            ), patch("cryptic_tool.Thesaurus", return_value=self.tool), \
-                    contextlib.redirect_stderr(error):
+            with (
+                self.subTest(flags=flags),
+                patch("sys.argv", ["cryptic_tool.py", "anagram", "mostlapses", *flags]),
+                patch("cryptic_tool.Thesaurus", return_value=self.tool),
+                contextlib.redirect_stderr(error),
+            ):
                 with self.assertRaises(SystemExit) as caught:
                     main()
                 self.assertEqual(caught.exception.code, 2)
