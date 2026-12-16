@@ -18,6 +18,7 @@ Usage as a library:
     t.synonyms("money", length=5)
     t.synonyms("money", pattern="?R???")     # ? = any letter
     t.anagram("stone")
+    t.anagram("mostlapses", pattern=(5, 5))
     t.anagram_of_letters("stone", length=5)
     t.hidden_word("brainstorm", length=4)    # substrings hidden inside a word/phrase
     t.pattern_match(pattern="C?T", )         # plain word-list pattern search
@@ -28,6 +29,7 @@ Usage from the command line:
     python cryptic_tool.py syn money --pattern "?R???"
     python cryptic_tool.py anagram stone
     python cryptic_tool.py anagram stone --length 5
+    python cryptic_tool.py anagram mostlapses --pattern "(5,5)"
     python cryptic_tool.py pattern "C?T"
     python cryptic_tool.py hidden brainstorm --length 4
 
@@ -47,7 +49,8 @@ import fnmatch
 import os
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
+from functools import lru_cache
 from itertools import permutations
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cryptic_data")
@@ -176,10 +179,55 @@ class Thesaurus:
 
     # ---------- wordplay helpers ----------
 
-    def anagram(self, letters: str, length: int = None) -> list:
-        """Find real words in the word list that are anagrams of `letters`
-        (uses exactly the same letters, any order)."""
+    def anagram(self, letters: str, length: int | None = None,
+                pattern: tuple[int, ...] | None = None) -> list[str]:
+        """Find anagrams using every letter exactly once.
+
+        With pattern=(5, 5), return space-separated pairs of five-letter
+        words. Each slot is filled from the word list; only complete
+        answers are returned, sorted, including different word orders.
+        Case and spaces in letters are ignored. Without a pattern, keep
+        the single-word behavior.
+
+        Raise ValueError if pattern contains no lengths, non-positive or
+        non-integer lengths, does not account for all letters, or is
+        combined with length.
+        """
         letters = letters.lower().replace(" ", "")
+        if pattern is not None:
+            if length is not None:
+                raise ValueError("use either length or pattern, not both")
+            if not pattern or any(type(size) is not int or size <= 0 for size in pattern):
+                raise ValueError("pattern must contain positive integer word lengths")
+            if sum(pattern) != len(letters):
+                raise ValueError("pattern lengths must add up to the number of letters")
+
+            pool = Counter(letters)
+            candidates: dict[int, list[tuple[str, Counter[str]]]] = {
+                size: [] for size in pattern
+            }
+            for word in self.wordlist:
+                if len(word) not in candidates:
+                    continue
+                counts = Counter(word)
+                if all(pool[ch] >= count for ch, count in counts.items()):
+                    candidates[len(word)].append((word, counts))
+
+            @lru_cache(maxsize=None)
+            def search(remaining: str, slot: int) -> tuple[tuple[str, ...], ...]:
+                if slot == len(pattern):
+                    return ((),) if not remaining else ()
+                available = Counter(remaining)
+                matches = []
+                for word, counts in candidates[pattern[slot]]:
+                    if all(available[ch] >= count for ch, count in counts.items()):
+                        rest = "".join(sorted((available - counts).elements()))
+                        for suffix in search(rest, slot + 1):
+                            matches.append((word, *suffix))
+                return tuple(matches)
+
+            return sorted(" ".join(words) for words in search("".join(sorted(letters)), 0))
+
         key = "".join(sorted(letters))
         target_len = length or len(letters)
         results = []
@@ -231,6 +279,19 @@ class Thesaurus:
 
 # ---------------- CLI ----------------
 
+def _parse_anagram_pattern(value: str) -> tuple[int, ...]:
+    """Parse a comma-separated crossword enumeration, optionally parenthesized."""
+    value = value.strip()
+    if value.startswith("(") and value.endswith(")"):
+        value = value[1:-1].strip()
+    if not re.fullmatch(r"[0-9]+(?:\s*,\s*[0-9]+)*", value):
+        raise argparse.ArgumentTypeError("expected word lengths such as '(5,5)'")
+    lengths = tuple(int(size) for size in value.split(","))
+    if any(size <= 0 for size in lengths):
+        raise argparse.ArgumentTypeError("word lengths must be positive integers")
+    return lengths
+
+
 def main():
     parser = argparse.ArgumentParser(description="Local cryptic-crossword helper toolkit")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -245,7 +306,10 @@ def main():
 
     p_ana = sub.add_parser("anagram", help="find real-word anagrams of some letters")
     p_ana.add_argument("letters")
-    p_ana.add_argument("--length", type=int)
+    ana_shape = p_ana.add_mutually_exclusive_group()
+    ana_shape.add_argument("--length", type=int)
+    ana_shape.add_argument("--pattern", type=_parse_anagram_pattern,
+                           help="word lengths, e.g. '(5,5)' or '5,5'")
 
     p_sub = sub.add_parser("subset-anagram", help="find words of given length using a subset of the letters")
     p_sub.add_argument("letters")
@@ -263,7 +327,10 @@ def main():
     elif args.command == "pattern":
         results = t.pattern_match(pattern=args.pattern)
     elif args.command == "anagram":
-        results = t.anagram(args.letters, length=args.length)
+        try:
+            results = t.anagram(args.letters, length=args.length, pattern=args.pattern)
+        except ValueError as exc:
+            parser.error(str(exc))
     elif args.command == "subset-anagram":
         results = t.anagram_of_subset(args.letters, args.length)
     elif args.command == "hidden":
