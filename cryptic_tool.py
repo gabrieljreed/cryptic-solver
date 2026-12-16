@@ -1,0 +1,283 @@
+"""
+cryptic_tool.py — a local, offline toolkit for solving cryptic crossword clues.
+
+Combines three local data sources (no web calls at query time):
+  1. WordNet          — precise, dictionary-grade synonyms (via nltk)
+  2. Moby Thesaurus    — loose/colloquial synonyms (great for cryptic slang)
+  3. A plain word list — for pattern matching against crossing letters
+
+Also includes basic cryptic wordplay helpers: anagram search, hidden-word
+search, and a combined "solve" helper that chains synonym lookup with a
+letter-pattern filter.
+
+Usage as a library:
+
+    from cryptic_tool import Thesaurus
+
+    t = Thesaurus()
+    t.synonyms("money", length=5)
+    t.synonyms("money", pattern="?R???")     # ? = any letter
+    t.anagram("stone")
+    t.anagram_of_letters("stone", length=5)
+    t.hidden_word("brainstorm", length=4)    # substrings hidden inside a word/phrase
+    t.pattern_match(pattern="C?T", )         # plain word-list pattern search
+
+Usage from the command line:
+
+    python cryptic_tool.py syn money --length 5
+    python cryptic_tool.py syn money --pattern "?R???"
+    python cryptic_tool.py anagram stone
+    python cryptic_tool.py anagram stone --length 5
+    python cryptic_tool.py pattern "C?T"
+    python cryptic_tool.py hidden brainstorm --length 4
+
+Data files expected in ./cryptic_data/ (next to this script):
+    moby_thesaurus.txt   — headword,syn1,syn2,... one entry per line
+    wordlist.txt         — one word per line
+    wordnet/             — unzipped NLTK wordnet corpus directory
+
+If wordnet/ isn't present, the tool falls back to nltk's normal download
+location (~/nltk_data) or downloads it on first run.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import os
+import re
+import sys
+from collections import defaultdict
+from itertools import permutations
+
+DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cryptic_data")
+MOBY_PATH = os.path.join(DATA_DIR, "moby_thesaurus.txt")
+WORDLIST_PATH = os.path.join(DATA_DIR, "wordlist.txt")
+WORDNET_DIR = os.path.join(DATA_DIR, "wordnet")
+
+
+def _load_wordnet():
+    """Point nltk at our local wordnet folder if present, else use the
+    normal nltk data path (downloading once if necessary)."""
+    import nltk
+
+    if os.path.isdir(WORDNET_DIR):
+        # nltk expects a "<search_path>/corpora/wordnet" layout. Copy our
+        # bundled wordnet/ folder into a corpora/ subfolder once (cheap,
+        # ~35MB) so nltk can find it without needing symlinks (which may
+        # not be supported on all filesystems).
+        shim_root = os.path.join(DATA_DIR, "_nltk_shim")
+        corpora_dir = os.path.join(shim_root, "corpora")
+        wn_dest = os.path.join(corpora_dir, "wordnet")
+        if not os.path.isdir(wn_dest):
+            import shutil
+            os.makedirs(corpora_dir, exist_ok=True)
+            shutil.copytree(WORDNET_DIR, wn_dest)
+        nltk.data.path.insert(0, shim_root)
+
+    try:
+        from nltk.corpus import wordnet as wn
+        wn.synsets("test")  # force load, raises if missing
+        return wn
+    except LookupError:
+        nltk.download("wordnet")
+        from nltk.corpus import wordnet as wn
+        return wn
+
+
+class Thesaurus:
+    def __init__(self, load_wordnet: bool = True):
+        self._moby = None
+        self._wordlist = None
+        self._wn = None
+        if load_wordnet:
+            try:
+                self._wn = _load_wordnet()
+            except Exception as e:
+                print(f"[warning] WordNet unavailable ({e}); "
+                      f"continuing with Moby + word list only.", file=sys.stderr)
+
+    # ---------- data loading (lazy) ----------
+
+    @property
+    def moby(self):
+        if self._moby is None:
+            self._moby = defaultdict(set)
+            if os.path.exists(MOBY_PATH):
+                with open(MOBY_PATH, encoding="utf-8", errors="ignore") as f:
+                    for line in f:
+                        parts = [p.strip() for p in line.strip().split(",") if p.strip()]
+                        if not parts:
+                            continue
+                        head, syns = parts[0], parts[1:]
+                        self._moby[head.lower()].update(s.lower() for s in syns)
+            else:
+                print(f"[warning] Moby thesaurus not found at {MOBY_PATH}", file=sys.stderr)
+        return self._moby
+
+    @property
+    def wordlist(self):
+        if self._wordlist is None:
+            self._wordlist = set()
+            if os.path.exists(WORDLIST_PATH):
+                with open(WORDLIST_PATH, encoding="utf-8", errors="ignore") as f:
+                    self._wordlist = {line.strip().lower() for line in f if line.strip()}
+            else:
+                print(f"[warning] Word list not found at {WORDLIST_PATH}", file=sys.stderr)
+        return self._wordlist
+
+    # ---------- synonym lookup ----------
+
+    def synonyms(self, word: str, length: int = None, pattern: str = None,
+                 sources: tuple = ("wordnet", "moby")) -> list:
+        """
+        Find synonyms of `word`, optionally filtered by:
+          length  — exact letter count
+          pattern — crossword-style pattern, '?' = any single letter
+                    e.g. "?R???" matches a 5-letter word with R as 2nd letter
+
+        Only single words are returned (multi-word phrases are skipped by
+        default since crossword answers are usually single words; pass
+        sources=("moby",) etc. to control which sources are consulted).
+        """
+        word = word.lower().strip()
+        found = set()
+
+        if "wordnet" in sources and self._wn is not None:
+            for syn in self._wn.synsets(word):
+                for lemma in syn.lemmas():
+                    name = lemma.name().replace("_", " ")
+                    found.add(name)
+
+        if "moby" in sources:
+            found.update(self.moby.get(word, set()))
+
+        # keep single words only (crossword answers are typically one word)
+        single_words = {w for w in found if " " not in w and w.isalpha()}
+
+        return sorted(self._filter(single_words, length=length, pattern=pattern))
+
+    # ---------- pattern matching against the raw word list ----------
+
+    def pattern_match(self, pattern: str = None, length: int = None) -> list:
+        """Search the plain word list by length and/or crossword pattern
+        (independent of any synonym relationship)."""
+        return sorted(self._filter(self.wordlist, length=length, pattern=pattern))
+
+    @staticmethod
+    def _filter(words, length=None, pattern=None):
+        out = words
+        if length is not None:
+            out = {w for w in out if len(w) == length}
+        if pattern is not None:
+            pat = pattern.lower().replace("?", "?")  # fnmatch uses '?' natively
+            out = {w for w in out if len(w) == len(pattern) and fnmatch.fnmatch(w, pat)}
+        return out
+
+    # ---------- wordplay helpers ----------
+
+    def anagram(self, letters: str, length: int = None) -> list:
+        """Find real words in the word list that are anagrams of `letters`
+        (uses exactly the same letters, any order)."""
+        letters = letters.lower().replace(" ", "")
+        key = "".join(sorted(letters))
+        target_len = length or len(letters)
+        results = []
+        for w in self.wordlist:
+            if len(w) != target_len:
+                continue
+            if len(w) != len(letters):
+                # allow anagram of a subset only if length explicitly shorter
+                continue
+            if "".join(sorted(w)) == key:
+                results.append(w)
+        return sorted(results)
+
+    def anagram_of_subset(self, letters: str, length: int) -> list:
+        """Find real words of `length` that can be formed using letters
+        from `letters`, each letter used at most as many times as it
+        appears (useful when the anagram indicator only uses PART of a
+        fodder phrase — less common but does happen in cryptics)."""
+        from collections import Counter
+        letters = letters.lower().replace(" ", "")
+        pool = Counter(letters)
+        results = []
+        for w in self.wordlist:
+            if len(w) != length:
+                continue
+            wc = Counter(w)
+            if all(pool[ch] >= cnt for ch, cnt in wc.items()):
+                results.append(w)
+        return sorted(results)
+
+    def hidden_word(self, fodder: str, length: int) -> list:
+        """Find real words of a given length hidden as a contiguous
+        substring inside `fodder` (spaces ignored) — classic 'hidden word'
+        cryptic device, e.g. 'brainstorm' hides 'rain', 'ins', 'stor'..."""
+        fodder = fodder.lower().replace(" ", "")
+        found = set()
+        for i in range(len(fodder) - length + 1):
+            sub = fodder[i:i + length]
+            if sub in self.wordlist:
+                found.add(sub)
+        return sorted(found)
+
+    def solve(self, clue_word: str, length: int = None, pattern: str = None) -> list:
+        """Convenience: synonyms of clue_word, filtered by length/pattern,
+        falling back to nothing gracefully if none match. This is the
+        one-stop 'give me candidate answers' function."""
+        return self.synonyms(clue_word, length=length, pattern=pattern)
+
+
+# ---------------- CLI ----------------
+
+def main():
+    parser = argparse.ArgumentParser(description="Local cryptic-crossword helper toolkit")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_syn = sub.add_parser("syn", help="find synonyms of a word")
+    p_syn.add_argument("word")
+    p_syn.add_argument("--length", type=int)
+    p_syn.add_argument("--pattern", type=str, help="e.g. '?R???' (5 letters, R 2nd)")
+
+    p_pat = sub.add_parser("pattern", help="search the plain word list by pattern")
+    p_pat.add_argument("pattern", help="e.g. 'C?T'")
+
+    p_ana = sub.add_parser("anagram", help="find real-word anagrams of some letters")
+    p_ana.add_argument("letters")
+    p_ana.add_argument("--length", type=int)
+
+    p_sub = sub.add_parser("subset-anagram", help="find words of given length using a subset of the letters")
+    p_sub.add_argument("letters")
+    p_sub.add_argument("--length", type=int, required=True)
+
+    p_hid = sub.add_parser("hidden", help="find hidden words inside a fodder string")
+    p_hid.add_argument("fodder")
+    p_hid.add_argument("--length", type=int, required=True)
+
+    args = parser.parse_args()
+    t = Thesaurus()
+
+    if args.command == "syn":
+        results = t.synonyms(args.word, length=args.length, pattern=args.pattern)
+    elif args.command == "pattern":
+        results = t.pattern_match(pattern=args.pattern)
+    elif args.command == "anagram":
+        results = t.anagram(args.letters, length=args.length)
+    elif args.command == "subset-anagram":
+        results = t.anagram_of_subset(args.letters, args.length)
+    elif args.command == "hidden":
+        results = t.hidden_word(args.fodder, args.length)
+    else:
+        results = []
+
+    if results:
+        print(f"{len(results)} result(s):")
+        for r in results:
+            print(f"  {r}")
+    else:
+        print("No results.")
+
+
+if __name__ == "__main__":
+    main()
