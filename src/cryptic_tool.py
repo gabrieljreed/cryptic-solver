@@ -48,18 +48,18 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
-import os
 import re
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 
-DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cryptic_data")
-MOBY_PATH = os.path.join(DATA_DIR, "moby_thesaurus.txt")
-WORDLIST_PATH = os.path.join(DATA_DIR, "wordlist.txt")
-WORDNET_DIR = os.path.join(DATA_DIR, "wordnet")
+DATA_DIR = Path(__file__).absolute().parent / "cryptic_data"
+MOBY_PATH = DATA_DIR / "moby_thesaurus.txt"
+WORDLIST_PATH = DATA_DIR / "wordlist.txt"
+WORDNET_DIR = DATA_DIR / "wordnet"
 
 
 def _load_wordnet():
@@ -69,20 +69,20 @@ def _load_wordnet():
     """
     import nltk
 
-    if os.path.isdir(WORDNET_DIR):
+    if WORDNET_DIR.is_dir():
         # nltk expects a "<search_path>/corpora/wordnet" layout. Copy our
         # bundled wordnet/ folder into a corpora/ subfolder once (cheap,
         # ~35MB) so nltk can find it without needing symlinks (which may
         # not be supported on all filesystems).
-        shim_root = os.path.join(DATA_DIR, "_nltk_shim")
-        corpora_dir = os.path.join(shim_root, "corpora")
-        wn_dest = os.path.join(corpora_dir, "wordnet")
-        if not os.path.isdir(wn_dest):
+        shim_root = DATA_DIR / "_nltk_shim"
+        corpora_dir = shim_root / "corpora"
+        wn_dest = corpora_dir / "wordnet"
+        if not wn_dest.is_dir():
             import shutil
 
-            os.makedirs(corpora_dir, exist_ok=True)
+            corpora_dir.mkdir(parents=True, exist_ok=True)
             shutil.copytree(WORDNET_DIR, wn_dest)
-        nltk.data.path.insert(0, shim_root)
+        nltk.data.path.insert(0, str(shim_root))
 
     try:
         from nltk.corpus import wordnet as wn
@@ -117,8 +117,8 @@ class Thesaurus:
         """Return the lazily loaded Moby synonym mapping."""
         if self._moby is None:
             self._moby = defaultdict(set)
-            if os.path.exists(MOBY_PATH):
-                with open(MOBY_PATH, encoding="utf-8", errors="ignore") as f:
+            if MOBY_PATH.exists():
+                with MOBY_PATH.open(encoding="utf-8", errors="ignore") as f:
                     for line in f:
                         parts = [p.strip() for p in line.strip().split(",") if p.strip()]
                         if not parts:
@@ -134,8 +134,8 @@ class Thesaurus:
         """Return the lazily loaded set of dictionary words."""
         if self._wordlist is None:
             self._wordlist = set()
-            if os.path.exists(WORDLIST_PATH):
-                with open(WORDLIST_PATH, encoding="utf-8", errors="ignore") as f:
+            if WORDLIST_PATH.exists():
+                with WORDLIST_PATH.open(encoding="utf-8", errors="ignore") as f:
                     self._wordlist = {line.strip().lower() for line in f if line.strip()}
             else:
                 print(f"[warning] Word list not found at {WORDLIST_PATH}", file=sys.stderr)
