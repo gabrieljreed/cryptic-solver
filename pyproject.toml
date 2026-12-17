@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cryptic_solver"
+version = "0.1.0"
+authors = [{name = "Gabe Reed", email = "gabrieljreed@gmail.com"}]
+description = "Python package for solving cryptic crossword clues"
+keywords = []
+readme = "README.md"
+requires-python = ">=3.6"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools]
+package-data = { "cryptic_solver" = ["data/*"] }
+
+[tool.isort]
+profile = "black"
+
+[project.urls]
+ "Homepage" = "https://github.com/gabrieljreed/cryptic_solver"
+ "Bug Tracker" = "https://github.com/gabrieljreed/cryptic_solver/issues"
+
+[project.scripts]
+cryptic_solver = "cryptic_tool:main"

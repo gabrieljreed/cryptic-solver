@@ -7,8 +7,8 @@ Combines three local data sources (no web calls at query time):
   3. A plain word list — for pattern matching against crossing letters
 
 Also includes basic cryptic wordplay helpers: anagram search, hidden-word
-search, and a combined "solve" helper that chains synonym lookup with a
-letter-pattern filter.
+search, charades, and a combined "solve" helper that chains synonym lookup
+with a letter-pattern filter.
 
 Usage as a library:
 
@@ -21,6 +21,7 @@ Usage as a library:
     t.anagram("mostlapses", pattern=(5, 5))
     t.anagram_of_letters("stone", length=5)
     t.hidden_word("brainstorm", length=4)    # substrings hidden inside a word/phrase
+    t.charade(["sun", "star"], pattern="S???LIGHT")
     t.pattern_match(pattern="C?T", )         # plain word-list pattern search
 
 Usage from the command line:
@@ -32,6 +33,7 @@ Usage from the command line:
     python cryptic_tool.py anagram mostlapses --pattern "(5,5)"
     python cryptic_tool.py pattern "C?T"
     python cryptic_tool.py hidden brainstorm --length 4
+    python cryptic_tool.py charade sun star --pattern "S???LIGHT"
 
 Data files expected in ./cryptic_data/ (next to this script):
     moby_thesaurus.txt   — headword,syn1,syn2,... one entry per line
@@ -50,6 +52,7 @@ import os
 import re
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from functools import lru_cache
 from typing import Optional
 
@@ -185,6 +188,55 @@ class Thesaurus:
         return out
 
     # ---------- wordplay helpers ----------
+
+    def charade(
+        self,
+        parts: Sequence[str],
+        length: int | None = None,
+        pattern: str | None = None,
+        sources: tuple[str, ...] = ("wordnet", "moby"),
+    ) -> list[str]:
+        """Find word-list answers made from ordered clue-part synonyms or literals.
+
+        Parts may be multi-word synonym queries, but literal parts and synonyms
+        must be single alphabetic words. Length and pattern filter the complete
+        answer. Raise ValueError for empty parts or a non-positive length.
+        """
+        if isinstance(parts, str) or not parts or any(not isinstance(part, str) or not part.strip() for part in parts):
+            raise ValueError("parts must contain non-empty clue strings")
+        if length is not None and (type(length) is not int or length <= 0):
+            raise ValueError("length must be a positive integer")
+
+        candidates = []
+        for part in parts:
+            part = part.strip().lower()
+            words = set(self.synonyms(part, sources=sources))
+            if part.isalpha():
+                words.add(part)
+            if not words:
+                return []
+            candidates.append(words)
+
+        sizes = [{len(word) for word in words} for words in candidates]
+        min_length = sum(min(lengths) for lengths in sizes)
+        max_length = sum(max(lengths) for lengths in sizes)
+        matches = []
+        for word in self._filter(self.wordlist, length=length, pattern=pattern):
+            if not min_length <= len(word) <= max_length:
+                continue
+            offsets = {0}
+            for words, lengths in zip(candidates, sizes):
+                offsets = {
+                    end
+                    for start in offsets
+                    for size in lengths
+                    if (end := start + size) <= len(word) and word[start:end] in words
+                }
+                if not offsets:
+                    break
+            if len(word) in offsets:
+                matches.append(word)
+        return sorted(matches)
 
     def anagram(self, letters: str, length: int | None = None, pattern: tuple[int, ...] | None = None) -> list[str]:
         """Find anagrams using every letter exactly once.
@@ -329,6 +381,11 @@ def main():
     p_hid.add_argument("--length", type=int, required=True)
     p_hid.add_argument("--reverse", action="store_true", help="search backwards instead")
 
+    p_charade = sub.add_parser("charade", help="combine ordered clue-part synonyms into words")
+    p_charade.add_argument("parts", nargs="+", help="ordered clue parts; quote multi-word parts")
+    p_charade.add_argument("--length", type=int)
+    p_charade.add_argument("--pattern", help="crossing-letter pattern, e.g. 'C?TFISH'")
+
     args = parser.parse_args()
     t = Thesaurus()
 
@@ -345,6 +402,11 @@ def main():
         results = t.anagram_of_subset(args.letters, args.length)
     elif args.command == "hidden":
         results = t.hidden_word(args.fodder, args.length, reverse=args.reverse)
+    elif args.command == "charade":
+        try:
+            results = t.charade(args.parts, length=args.length, pattern=args.pattern)
+        except ValueError as exc:
+            parser.error(str(exc))
     else:
         results = []
 
