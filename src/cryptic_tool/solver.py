@@ -1,5 +1,5 @@
 """
-cryptic_tool.py — a local, offline toolkit for solving cryptic crossword clues.
+Local, offline tools for solving cryptic crossword clues.
 
 Combines three local data sources (no web calls at query time):
   1. WordNet          — precise, dictionary-grade synonyms (via nltk)
@@ -24,18 +24,7 @@ Usage as a library:
     t.charade(["sun", "star"], pattern="S???LIGHT")
     t.pattern_match(pattern="C?T", )         # plain word-list pattern search
 
-Usage from the command line:
-
-    python cryptic_tool.py syn money --length 5
-    python cryptic_tool.py syn money --pattern "?R???"
-    python cryptic_tool.py anagram stone
-    python cryptic_tool.py anagram stone --length 5
-    python cryptic_tool.py anagram mostlapses --pattern "(5,5)"
-    python cryptic_tool.py pattern "C?T"
-    python cryptic_tool.py hidden brainstorm --length 4
-    python cryptic_tool.py charade sun star --pattern "S???LIGHT"
-
-Data files expected in ./cryptic_data/ (next to this script):
+Data files expected in the neighboring cryptic_data/ directory:
     moby_thesaurus.txt   — headword,syn1,syn2,... one entry per line
     wordlist.txt         — one word per line
     wordnet/             — unzipped NLTK wordnet corpus directory
@@ -46,9 +35,7 @@ location (~/nltk_data) or downloads it on first run.
 
 from __future__ import annotations
 
-import argparse
 import fnmatch
-import re
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Sequence
@@ -56,7 +43,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-DATA_DIR = Path(__file__).absolute().parent / "cryptic_data"
+DATA_DIR = Path(__file__).absolute().parent.parent / "cryptic_data"
 MOBY_PATH = DATA_DIR / "moby_thesaurus.txt"
 WORDLIST_PATH = DATA_DIR / "wordlist.txt"
 WORDNET_DIR = DATA_DIR / "wordnet"
@@ -348,88 +335,3 @@ class Thesaurus:
         Return an empty list if no synonyms match.
         """
         return self.synonyms(clue_word, length=length, pattern=pattern)
-
-
-# ---------------- CLI ----------------
-
-
-def _parse_anagram_pattern(value: str) -> tuple[int, ...]:
-    """Parse a comma-separated crossword enumeration, optionally parenthesized."""
-    value = value.strip()
-    if value.startswith("(") and value.endswith(")"):
-        value = value[1:-1].strip()
-    if not re.fullmatch(r"[0-9]+(?:\s*,\s*[0-9]+)*", value):
-        raise argparse.ArgumentTypeError("expected word lengths such as '(5,5)'")
-    lengths = tuple(int(size) for size in value.split(","))
-    if any(size <= 0 for size in lengths):
-        raise argparse.ArgumentTypeError("word lengths must be positive integers")
-    return lengths
-
-
-def main():
-    """Run the command-line interface."""
-    parser = argparse.ArgumentParser(description="Local cryptic-crossword helper toolkit")
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    p_syn = sub.add_parser("syn", help="find synonyms of a word")
-    p_syn.add_argument("word")
-    p_syn.add_argument("--length", type=int)
-    p_syn.add_argument("--pattern", type=str, help="e.g. '?R???' (5 letters, R 2nd)")
-
-    p_pat = sub.add_parser("pattern", help="search the plain word list by pattern")
-    p_pat.add_argument("pattern", help="e.g. 'C?T'")
-
-    p_ana = sub.add_parser("anagram", help="find real-word anagrams of some letters")
-    p_ana.add_argument("letters")
-    ana_shape = p_ana.add_mutually_exclusive_group()
-    ana_shape.add_argument("--length", type=int)
-    ana_shape.add_argument("--pattern", type=_parse_anagram_pattern, help="word lengths, e.g. '(5,5)' or '5,5'")
-
-    p_sub = sub.add_parser("subset-anagram", help="find words of given length using a subset of the letters")
-    p_sub.add_argument("letters")
-    p_sub.add_argument("--length", type=int, required=True)
-
-    p_hid = sub.add_parser("hidden", help="find hidden words inside a fodder string")
-    p_hid.add_argument("fodder")
-    p_hid.add_argument("--length", type=int, required=True)
-    p_hid.add_argument("--reverse", action="store_true", help="search backwards instead")
-
-    p_charade = sub.add_parser("charade", help="combine ordered clue-part synonyms into words")
-    p_charade.add_argument("parts", nargs="+", help="ordered clue parts; quote multi-word parts")
-    p_charade.add_argument("--length", type=int)
-    p_charade.add_argument("--pattern", help="crossing-letter pattern, e.g. 'C?TFISH'")
-
-    args = parser.parse_args()
-    t = Thesaurus()
-
-    if args.command == "syn":
-        results = t.synonyms(args.word, length=args.length, pattern=args.pattern)
-    elif args.command == "pattern":
-        results = t.pattern_match(pattern=args.pattern)
-    elif args.command == "anagram":
-        try:
-            results = t.anagram(args.letters, length=args.length, pattern=args.pattern)
-        except ValueError as exc:
-            parser.error(str(exc))
-    elif args.command == "subset-anagram":
-        results = t.anagram_of_subset(args.letters, args.length)
-    elif args.command == "hidden":
-        results = t.hidden_word(args.fodder, args.length, reverse=args.reverse)
-    elif args.command == "charade":
-        try:
-            results = t.charade(args.parts, length=args.length, pattern=args.pattern)
-        except ValueError as exc:
-            parser.error(str(exc))
-    else:
-        results = []
-
-    if results:
-        print(f"{len(results)} result(s):")
-        for r in results:
-            print(f"  {r}")
-    else:
-        print("No results.")
-
-
-if __name__ == "__main__":
-    main()

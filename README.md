@@ -4,7 +4,7 @@ Fully local/offline. No web APIs at query time.
 
 ## Setup
 
-1. Put `cryptic_tool.py` and the `cryptic_data/` folder in the same directory.
+1. Install the project with `pip install .` from the project root.
 2. `pip install nltk` (only needed for the WordNet-backed synonym source; everything else is pure stdlib).
 
 `cryptic_data/` contains:
@@ -20,17 +20,19 @@ the project root.
 ## Command line
 
 ```
-python cryptic_tool.py syn money --length 5
-python cryptic_tool.py syn money --pattern "?R???"     # ? = any letter, R is 2nd letter
-python cryptic_tool.py pattern "C?T"                     # plain word-list pattern search
-python cryptic_tool.py anagram stone
-python cryptic_tool.py anagram stone --length 5
-python cryptic_tool.py anagram mostlapses --pattern "(5,5)"  # includes epsom salts
-python cryptic_tool.py subset-anagram stones --length 5  # word using a subset of these letters
-python cryptic_tool.py hidden brainstorm --length 4       # hidden-word device
-python cryptic_tool.py hidden "tac" --length 3 --reverse  # backwards hidden word: cat
-python cryptic_tool.py charade sun star --pattern "S???LIGHT"  # includes starlight
+python -m cryptic_tool syn money --length 5
+python -m cryptic_tool syn money --pattern "?R???"     # ? = any letter, R is 2nd letter
+python -m cryptic_tool pattern "C?T"                    # plain word-list pattern search
+python -m cryptic_tool anagram stone
+python -m cryptic_tool anagram stone --length 5
+python -m cryptic_tool anagram mostlapses --pattern "(5,5)"  # includes epsom salts
+python -m cryptic_tool subset-anagram stones --length 5  # word using a subset of these letters
+python -m cryptic_tool hidden brainstorm --length 4       # hidden-word device
+python -m cryptic_tool hidden "tac" --length 3 --reverse  # backwards hidden word: cat
+python -m cryptic_tool charade sun star --pattern "S???LIGHT"  # includes starlight
 ```
+
+The installed `cryptic_solver` command accepts the same arguments.
 
 ## As a library
 

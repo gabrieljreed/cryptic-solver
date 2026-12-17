@@ -16,7 +16,11 @@ dependencies = []
 test = ["pytest"]
 
 [tool.setuptools]
-package-data = { "cryptic_solver" = ["data/*"] }
+package-data = { "cryptic_data" = ["*.txt", "wordnet/*"] }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["cryptic_tool", "cryptic_data"]
 
 [tool.isort]
 profile = "black"
@@ -26,4 +30,4 @@ profile = "black"
  "Bug Tracker" = "https://github.com/gabrieljreed/cryptic_solver/issues"
 
 [project.scripts]
-cryptic_solver = "cryptic_tool:main"
+cryptic_solver = "cryptic_tool.cli:main"

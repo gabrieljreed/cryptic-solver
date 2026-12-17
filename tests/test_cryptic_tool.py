@@ -1,8 +1,25 @@
+import subprocess
 import sys
 
 import pytest
 
 from cryptic_tool import Thesaurus, main
+
+
+def test_solver_module_exposes_thesaurus():
+    from cryptic_tool.solver import Thesaurus as SolverThesaurus
+
+    assert SolverThesaurus is Thesaurus
+
+
+def test_module_cli_shows_help():
+    result = subprocess.run(
+        [sys.executable, "-m", "cryptic_tool", "--help"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "Local cryptic-crossword helper toolkit" in result.stdout
 
 
 @pytest.fixture
@@ -69,14 +86,14 @@ def test_charade_rejects_invalid_lengths(charade_tool, length):
 
 def test_charade_cli_combines_parts_and_filters_answers(charade_tool, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["cryptic_tool.py", "charade", "feline", "sea creature", "--pattern", "C?TFISH"])
-    monkeypatch.setattr("cryptic_tool.Thesaurus", lambda: charade_tool)
+    monkeypatch.setattr("cryptic_tool.cli.Thesaurus", lambda: charade_tool)
     main()
     assert capsys.readouterr().out == "1 result(s):\n  catfish\n"
 
 
 def test_charade_cli_reports_invalid_length(charade_tool, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["cryptic_tool.py", "charade", "cat", "fish", "--length", "0"])
-    monkeypatch.setattr("cryptic_tool.Thesaurus", lambda: charade_tool)
+    monkeypatch.setattr("cryptic_tool.cli.Thesaurus", lambda: charade_tool)
     with pytest.raises(SystemExit) as caught:
         main()
     assert caught.value.code == 2
@@ -97,7 +114,7 @@ def test_hidden_word_reverse_results_are_sorted_and_deduplicated(hidden_word_too
 
 def test_hidden_word_cli_searches_backwards_when_requested(hidden_word_tool, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["cryptic_tool.py", "hidden", "TA C", "--length", "3", "--reverse"])
-    monkeypatch.setattr("cryptic_tool.Thesaurus", lambda: hidden_word_tool)
+    monkeypatch.setattr("cryptic_tool.cli.Thesaurus", lambda: hidden_word_tool)
     main()
     assert capsys.readouterr().out == "1 result(s):\n  cat\n"
 
@@ -141,7 +158,7 @@ def test_anagram_rejects_combining_length_and_pattern(anagram_tool):
 @pytest.mark.parametrize("pattern", ["(5, 5)", "5,5"])
 def test_anagram_cli_accepts_enumeration_with_optional_parentheses(anagram_tool, monkeypatch, capsys, pattern):
     monkeypatch.setattr(sys, "argv", ["cryptic_tool.py", "anagram", "mostlapses", "--pattern", pattern])
-    monkeypatch.setattr("cryptic_tool.Thesaurus", lambda: anagram_tool)
+    monkeypatch.setattr("cryptic_tool.cli.Thesaurus", lambda: anagram_tool)
     main()
     assert capsys.readouterr().out == "2 result(s):\n  epsom salts\n  salts epsom\n"
 
@@ -159,7 +176,7 @@ def test_anagram_cli_accepts_enumeration_with_optional_parentheses(anagram_tool,
 )
 def test_anagram_cli_reports_invalid_input(anagram_tool, monkeypatch, capsys, flags, message):
     monkeypatch.setattr(sys, "argv", ["cryptic_tool.py", "anagram", "mostlapses", *flags])
-    monkeypatch.setattr("cryptic_tool.Thesaurus", lambda: anagram_tool)
+    monkeypatch.setattr("cryptic_tool.cli.Thesaurus", lambda: anagram_tool)
     with pytest.raises(SystemExit) as caught:
         main()
     assert caught.value.code == 2
