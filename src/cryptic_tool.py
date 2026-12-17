@@ -63,8 +63,10 @@ WORDNET_DIR = os.path.join(DATA_DIR, "wordnet")
 
 
 def _load_wordnet():
-    """Point nltk at our local wordnet folder if present, else use the
-    normal nltk data path (downloading once if necessary)."""
+    """Load WordNet from the local folder or NLTK's data path.
+
+    Download it if it is not already available.
+    """
     import nltk
 
     if os.path.isdir(WORDNET_DIR):
@@ -95,7 +97,10 @@ def _load_wordnet():
 
 
 class Thesaurus:
+    """Find crossword candidates using local word lists and synonyms."""
+
     def __init__(self, load_wordnet: bool = True):
+        """Initialize the thesaurus, optionally loading WordNet."""
         self._moby = None
         self._wordlist = None
         self._wn = None
@@ -109,6 +114,7 @@ class Thesaurus:
 
     @property
     def moby(self):
+        """Return the lazily loaded Moby synonym mapping."""
         if self._moby is None:
             self._moby = defaultdict(set)
             if os.path.exists(MOBY_PATH):
@@ -125,6 +131,7 @@ class Thesaurus:
 
     @property
     def wordlist(self):
+        """Return the lazily loaded set of dictionary words."""
         if self._wordlist is None:
             self._wordlist = set()
             if os.path.exists(WORDLIST_PATH):
@@ -143,8 +150,9 @@ class Thesaurus:
         pattern: Optional[str] = None,
         sources: tuple = ("wordnet", "moby"),
     ) -> list:
-        """
-        Find synonyms of `word`, optionally filtered by:
+        """Find single-word synonyms, optionally filtered by length and pattern.
+
+        Filters:
           length  — exact letter count
           pattern — crossword-style pattern, '?' = any single letter
                     e.g. "?R???" matches a 5-letter word with R as 2nd letter
@@ -173,8 +181,10 @@ class Thesaurus:
     # ---------- pattern matching against the raw word list ----------
 
     def pattern_match(self, pattern: Optional[str] = None, length: Optional[int] = None) -> list:
-        """Search the plain word list by length and/or crossword pattern
-        (independent of any synonym relationship)."""
+        """Search the word list by length and/or crossword pattern.
+
+        Matches are independent of any synonym relationship.
+        """
         return sorted(self._filter(self.wordlist, length=length, pattern=pattern))
 
     @staticmethod
@@ -300,10 +310,10 @@ class Thesaurus:
         return sorted(results)
 
     def anagram_of_subset(self, letters: str, length: int) -> list:
-        """Find real words of `length` that can be formed using letters
-        from `letters`, each letter used at most as many times as it
-        appears (useful when the anagram indicator only uses PART of a
-        fodder phrase — less common but does happen in cryptics)."""
+        """Find words of the given length using a subset of the letters.
+
+        Each letter is used at most as many times as it appears in the input.
+        """
         from collections import Counter
 
         letters = letters.lower().replace(" ", "")
@@ -318,9 +328,10 @@ class Thesaurus:
         return sorted(results)
 
     def hidden_word(self, fodder: str, length: int, reverse: bool = False) -> list:
-        """Find real words of a given length hidden as a contiguous
-        substring inside `fodder` (spaces ignored) — classic 'hidden word'
-        cryptic device. If `reverse` is true, search backwards only."""
+        """Find words hidden as contiguous substrings of the fodder.
+
+        Spaces are ignored. If `reverse` is true, search backwards only.
+        """
         fodder = fodder.lower().replace(" ", "")
         if reverse:
             fodder = fodder[::-1]
@@ -332,9 +343,10 @@ class Thesaurus:
         return sorted(found)
 
     def solve(self, clue_word: str, length: Optional[int] = None, pattern: Optional[str] = None) -> list:
-        """Convenience: synonyms of clue_word, filtered by length/pattern,
-        falling back to nothing gracefully if none match. This is the
-        one-stop 'give me candidate answers' function."""
+        """Find synonyms of the clue word filtered by length and pattern.
+
+        Return an empty list if no synonyms match.
+        """
         return self.synonyms(clue_word, length=length, pattern=pattern)
 
 
@@ -355,6 +367,7 @@ def _parse_anagram_pattern(value: str) -> tuple[int, ...]:
 
 
 def main():
+    """Run the command-line interface."""
     parser = argparse.ArgumentParser(description="Local cryptic-crossword helper toolkit")
     sub = parser.add_subparsers(dest="command", required=True)
 
